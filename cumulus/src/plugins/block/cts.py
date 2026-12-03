@@ -275,10 +275,10 @@ def getTreeLength ( points ):
 class BufferSizer ( object ):
     """
     Choose the buffer of each group of sinks from its Liberty (NLDM) data:
-    the smallest of ``buffers`` whose output transition, under its estimated
-    load, does not exceed ``maxSlew`` (the input transition is assumed to be
-    ``maxSlew`` too), within its max_capacitance. If none fits, the strongest
-    one is used.
+    the smallest (narrowest) of ``buffers`` whose output transition, under
+    its estimated load, does not exceed ``maxSlew`` (the input transition is
+    assumed to be ``maxSlew`` too), within its max_capacitance. If none fits,
+    the strongest one is used.
 
     The load is the sum of the sinks input capacitances plus the wire,
     estimated as the minimum spanning tree of the sinks and of their center
@@ -333,7 +333,10 @@ class BufferSizer ( object ):
                 raise ErrorMessage( 1, 'cts.BufferSizer(): Buffer "{}" not found in the {}.' \
                                        .format( name, 'library' if cell is None else 'Liberty file' ))
             self.buffers.append( (cell, timing) )
-        self.buffers.sort( key=lambda item: sum(item[1].pins.values()) )
+        # Smallest first: by width (the area, the rows having one height), then
+        # by input capacitance to order the cells of the same width.
+        self.buffers.sort( key=lambda item: ( item[0].getAbutmentBox().getWidth()
+                                            , sum(item[1].pins.values()) ))
 
     def getPinCapacitance ( self, plug ):
         name   = str( plug.getInstance().getMasterCell().getName() )
@@ -444,8 +447,8 @@ class BufferSizer ( object ):
         candidates holding at least one per group, each group takes its
         smallest buffer inside the window. Among the choices whose spread
         of latencies is within ``Tolerance`` of the smallest one, the
-        retained choice is the one with the smallest total input capacitance
-        (the smallest buffers).
+        retained choice is the one with the smallest total width of buffers
+        (the smallest area).
         """
         if not self.matchLatencies:
             return [ self(group, position) for group, position in zip(groups, positions) ]
@@ -477,8 +480,8 @@ class BufferSizer ( object ):
             for latency, i, j in candidates[left:right]:
                 if i not in choice or j < choice[i][1]: choice[i] = (latency, j)
             latencies = [ latency for latency, j in choice.values() ]
-            capacity  = sum( sum(self.buffers[j][1].pins.values()) for latency, j in choice.values() )
-            choices.append( (max(latencies) - min(latencies), capacity, choice) )
+            width     = sum( self.buffers[j][0].getAbutmentBox().getWidth() for latency, j in choice.values() )
+            choices.append( (max(latencies) - min(latencies), width, choice) )
             i = candidates[left][1]
             counts[i] -= 1
             if not counts[i]: covered -= 1
