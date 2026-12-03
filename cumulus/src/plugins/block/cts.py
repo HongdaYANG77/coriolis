@@ -284,8 +284,8 @@ class BufferSizer ( object ):
     estimated as the minimum spanning tree of the sinks and of their center
     of gravity (where the buffer is placed) times ``wireCapacitance``.
 
-    ``maxSlew`` and the capacitances are in the units of the Liberty file
-    (usually ns and pF), ``wireCapacitance`` being per micron. ``liberty``
+    ``maxSlew`` is in ns and ``wireCapacitance`` in pF per micron, whatever
+    the units of the Liberty file (see nldm.NldmLibrary). ``liberty``
     defaults to the one given to Yosys by the PDK setup.
 
     If ``wireResistance`` (ohm per micron) is given, the sizer also balances
@@ -301,8 +301,8 @@ class BufferSizer ( object ):
     of the other groups of the level. As the wire delays are often small
     compared to the differences of the buffer delays under different
     loads, this may balance the tree better than the positions.
-    ``Tolerance`` (in the time unit of the Liberty file) is the extra spread
-    accepted on a level to use smaller buffers.
+    ``Tolerance`` (in ns) is the extra spread accepted on a level to use
+    smaller buffers.
 
     An instance can be given as the ``bufferCells`` of buildClockTree().
     """
@@ -314,7 +314,7 @@ class BufferSizer ( object ):
                  , matchLatencies=False ):
         if liberty is None:
             from ...designflow.yosys import Yosys
-            liberty = Yosys._liberty
+            liberty = Yosys.getLiberty()
         if liberty is None:
             raise ErrorMessage( 1, 'cts.BufferSizer(): No Liberty file given and none set by the PDK.' )
         self.library         = NldmLibrary( str(liberty) )
@@ -553,7 +553,7 @@ def buildClockTree ( etesian, net, bufferCells, sliceHeight, maxSinks, maxRows=1
             if instance is None:
                 raise ErrorMessage( 1, [ 'cts.buildClockTree(): No room left to place buffer "{}" of "{}".' \
                                          .format( name, net.getName() )
-                                       , 'Searched {} rows around the sinks center, please increase free space.' \
+                                       , 'Searched up to {} rows around its wanted position, please increase free space.' \
                                          .format( maxRows ) ] )
             if not legalized:
                 etesian.exclude( str(outputNet.getName()) )
