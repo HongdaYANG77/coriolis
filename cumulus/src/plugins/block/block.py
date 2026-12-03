@@ -1944,7 +1944,12 @@ class Block ( object ):
         just before the routing.
         3 cases covered
         """
-    
+        if self.conf.ctsNets:
+            # The scan stitching changes the flip-flops after the placement, the
+            # post-placement clock trees have not been made to cope with it.
+            raise ErrorMessage( 1, 'Block.doPnRDFT(): Post-placement clock trees (usePostPlacementCts()) '
+                                   'are not supported in the DFT flow yet.' )
+
         # PRE-PLACEMENT DFT
         af = CRL.AllianceFramework.get()
         workCell = self.conf.cell
