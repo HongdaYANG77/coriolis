@@ -132,7 +132,7 @@ class NldmLibrary ( object ):
         cell = NldmCell( name )
         body = self._group( self.text, m.start() )
         for pinName, pinBody in self._subgroups( body, 'pin' ):
-            cap = re.search( r'(?m)^\s*capacitance\s*:\s*([\d.eE+-]+)', pinBody )
+            cap = re.search( r'(?<!\w)capacitance\s*:\s*([\d.eE+-]+)', pinBody )
             cell.pins[ pinName ] = float(cap.group(1))*self.capScale if cap else 0.0
             maxCap = re.search( r'max_capacitance\s*:\s*([\d.eE+-]+)', pinBody )
             if maxCap: cell.maxCap[ pinName ] = float(maxCap.group(1))*self.capScale
@@ -142,12 +142,18 @@ class NldmLibrary ( object ):
                 for kind in NldmLibrary.TableKinds:
                     for template, table in self._subgroups( timing, kind ):
                         values = re.search( r'values\s*\((.*?)\)\s*;', table, re.S ).group(1)
-                        values = [ self._floats(row) for row in re.findall( r'"([^"]*)"', values ) ]
                         loadFirst, index1, index2 = self.templates.get( template, (False, [0.0], [0.0]) )
                         own1   = re.search( r'index_1\s*\(\s*"([^"]*)"', table )
                         own2   = re.search( r'index_2\s*\(\s*"([^"]*)"', table )
                         if own1: index1 = self._floats( own1.group(1) )
                         if own2: index2 = self._floats( own2.group(1) )
+                        # Reshape as len(index1) x len(index2), whatever the quoting
+                        # of the rows (a 1-D table is a single quoted row).
+                        flat = [ v for row in re.findall( r'"([^"]*)"', values ) for v in self._floats(row) ]
+                        if len(flat) != len(index1)*len(index2):
+                            raise ValueError( 'NldmLibrary: {} "{}" of cell "{}" has {} values for a {}x{} table.' \
+                                              .format( kind, template, name, len(flat), len(index1), len(index2) ))
+                        values = [ flat[ i*len(index2):(i+1)*len(index2) ] for i in range(len(index1)) ]
                         if loadFirst:
                             index1, index2 = index2, index1
                             values = [ list(column) for column in zip(*values) ]
