@@ -189,6 +189,7 @@ namespace Etesian {
              uint32_t                             _diodeCount;
              uint32_t                             _bufferCount;
              NetNameSet                           _excludedNets;
+             double                               _globalPlaceTime;  // Of placeGlobal(), added to placeLegalize().
 
     protected:
     // Constructors & Destructors.

@@ -322,6 +322,7 @@ namespace Etesian {
     , _diodeCount   (0)
     , _bufferCount  (0)
     , _excludedNets ()
+    , _globalPlaceTime(0.0)
   { }
 
 
@@ -1256,7 +1257,8 @@ namespace Etesian {
     cmess1 << "  o  Placement finished." << endl;
     stopMeasures();
     printMeasures();
-    addMeasure<double>( "placeT", getTimer().getCombTime() );
+    addMeasure<double>( "placeT", getTimer().getCombTime() + _globalPlaceTime );
+    _globalPlaceTime = 0.0;
 
     UpdateSession::open();
     for ( Net* net : getCell()->getNets() ) {
@@ -1288,6 +1290,10 @@ namespace Etesian {
   {
     if (not _placeBegin()) return;
     _updatePlacement( _placementUB, NoFlags );
+  // The netlist is modified between placeGlobal() and placeLegalize(),
+  // which is not part of the placement time.
+    stopMeasures();
+    _globalPlaceTime = getTimer().getCombTime();
   }
 
 
@@ -1307,6 +1313,7 @@ namespace Etesian {
     }
     cmess1 << "  o  Rebuilding Coloquinte from the global placement." << endl;
     if (not toColoquinte()) return;
+    startMeasures();
 
     vector<bool> connecteds ( _circuit->nbCells(), false );
     for ( int inet=0 ; inet < _circuit->nbNets() ; ++inet ) {
