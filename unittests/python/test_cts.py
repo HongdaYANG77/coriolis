@@ -172,6 +172,45 @@ class PartitionTest ( unittest.TestCase ):
             self.assertTrue( max(xs) - min(xs) < DbU.fromLambda(100) )
 
 
+def spanLoad ( plugs ):
+    """A load growing with the number of plugs and with their spread."""
+    xs = [ DbU.toLambda( plug.getInstance().getAbutmentBox().getCenter().getX() ) for plug in plugs ]
+    ys = [ DbU.toLambda( plug.getInstance().getAbutmentBox().getCenter().getY() ) for plug in plugs ]
+    return len(plugs) + (max(xs) - min(xs)) + (max(ys) - min(ys))
+
+
+class PartitionByLoadTest ( unittest.TestCase ):
+
+    def check ( self, plugs, maxSinks, slack ):
+        groups    = cts.partitionSinksByLoad( plugs, maxSinks, spanLoad, slack )
+        minGroups = (len(plugs) + maxSinks - 1) // maxSinks
+        self.assertEqual( len(groups), min( len(plugs), max( minGroups, -(-minGroups*(10+int(10*slack))//10) )))
+        self.assertTrue( all( 0 < len(group) <= maxSinks for group in groups ))
+        ids = sorted( plug.getId() for group in groups for plug in group )
+        self.assertEqual( ids, sorted( plug.getId() for plug in plugs ))
+        return groups
+
+    def testFewSinks ( self ):
+        plugs = [ FakePlug(10*i, 0) for i in range(4) ]
+        self.assertEqual( cts.partitionSinksByLoad( plugs, 4, spanLoad ), [ plugs ] )
+
+    def testSizes ( self ):
+        for count, maxSinks in ( (37, 4), (16, 4), (17, 3), (100, 4), (3, 2) ):
+            plugs = [ FakePlug( (7*i) % 50, (13*i) % 40 ) for i in range(count) ]
+            self.check( plugs, maxSinks, 0.0 )
+            self.check( plugs, maxSinks, 0.2 )
+
+    def testBalance ( self ):
+        """A dense cluster and a few spread sinks: the heaviest group gets lighter than by numbers."""
+        dense  = [ FakePlug( i % 4, i // 4 ) for i in range(16) ]
+        sparse = [ FakePlug( 1000*(i+1), 0 ) for i in range(4) ]
+        plugs  = dense + sparse
+        byCount = cts.partitionSinks( plugs, 4 )
+        byLoad  = self.check( plugs, 4, 0.2 )
+        self.assertLess( max( spanLoad(group) for group in byLoad )
+                       , max( spanLoad(group) for group in byCount ))
+
+
 class TreeLengthTest ( unittest.TestCase ):
 
     def testLengths ( self ):

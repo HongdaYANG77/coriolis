@@ -31,6 +31,7 @@ Only flat designs are supported for now: the net to buffer must belong
 to the cell placed by Etesian (no block instance).
 """
 
+import math
 from ...Hurricane       import DbU, Box, Point, Transformation, Net, Instance, \
                                RoutingPad, Occurrence
 from ...CRL             import AllianceFramework, Catalog
@@ -253,6 +254,51 @@ def partitionSinks ( sinkPlugs, maxSinks ):
          + partitionSinks( ordereds[cut:], maxSinks )
 
 
+def partitionSinksByLoad ( sinkPlugs, maxSinks, getLoad, slack=0.2 ):
+    """
+    Split ``sinkPlugs`` in groups of at most ``maxSinks`` plugs, like
+    partitionSinks(), but so that the groups get alike loads rather than
+    alike numbers of plugs. Meant for the upper levels of a tree, whose
+    sinks are buffers: there, the load of a group is mostly its wire, and a
+    group spread over a sparse area would be much heavier than one in a
+    dense area, so its buffer slower.
+
+    ``(1 + slack)`` times the minimum number of groups are made, to leave
+    room to move the cuts, and each bisection cuts where the loads per group
+    of both sides, as estimated by ``getLoad(plugs)``, are the closest.
+
+    Return a list of lists of plugs.
+    """
+    minGroups = (len(sinkPlugs) + maxSinks - 1) // maxSinks
+    if minGroups <= 1:
+        return [ sinkPlugs ]
+    groupCount = min( len(sinkPlugs), max( minGroups, int( math.ceil( minGroups * (1.0 + slack) ))))
+    centers    = {}
+    for plug in sinkPlugs:
+        centers[ plug.getId() ] = plug.getInstance().getAbutmentBox().getCenter()
+
+    def bisect ( plugs, groups ):
+        if groups <= 1: return [ plugs ]
+        bb = Box()
+        for plug in plugs: bb.merge( centers[plug.getId()] )
+        if bb.getWidth() >= bb.getHeight():
+            key = lambda plug: (centers[plug.getId()].getX(), centers[plug.getId()].getY())
+        else:
+            key = lambda plug: (centers[plug.getId()].getY(), centers[plug.getId()].getX())
+        ordereds = sorted( plugs, key=key )
+        left     = groups // 2
+        right    = groups - left
+        count    = len(ordereds)
+        best     = None
+        for cut in range( max(left, count - right*maxSinks), min(left*maxSinks, count - right) + 1 ):
+            cost = abs( getLoad(ordereds[:cut]) / left - getLoad(ordereds[cut:]) / right )
+            if best is None or cost < best[0]: best = ( cost, cut )
+        cut = best[1]
+        return bisect( ordereds[:cut], left ) + bisect( ordereds[cut:], right )
+
+    return bisect( list(sinkPlugs), groupCount )
+
+
 def getTreeLength ( points ):
     """Length of the Manhattan minimum spanning tree of ``points`` (Prim)."""
     if len(points) < 2: return 0
@@ -304,14 +350,22 @@ class BufferSizer ( object ):
     ``Tolerance`` (in ns) is the extra spread accepted on a level to use
     smaller buffers.
 
+    With ``balanceLoads``, the sinks of the levels above the first one (the
+    buffers of the tree) are grouped by alike loads rather than by alike
+    numbers (see partition()). On large blocks, the upper level buffers
+    are all the strongest one, so their delays only follow their loads,
+    mostly their wire, and the sizer cannot match them. ``GroupSlack`` is
+    the ratio of extra groups made, to leave room to the grouping.
+
     An instance can be given as the ``bufferCells`` of buildClockTree().
     """
 
-    GridSize  = 25
-    Tolerance = 0.005
+    GridSize   = 25
+    Tolerance  = 0.005
+    GroupSlack = 0.2
 
     def __init__ ( self, buffers, maxSlew, wireCapacitance, liberty=None, wireResistance=None
-                 , matchLatencies=False ):
+                 , matchLatencies=False, balanceLoads=False ):
         if liberty is None:
             from ...designflow.yosys import Yosys
             liberty = Yosys.getLiberty()
@@ -322,6 +376,7 @@ class BufferSizer ( object ):
         self.wireCapacitance = wireCapacitance
         self.wireResistance  = wireResistance
         self.matchLatencies  = matchLatencies
+        self.balanceLoads    = balanceLoads
         self.latencies       = {}
         self.missings        = set()
         framework            = AllianceFramework.get()
@@ -348,6 +403,24 @@ class BufferSizer ( object ):
                 self.missings.add( name )
             return 0.0
         return timing.pins.get( str(plug.getMasterNet().getName()), 0.0 )
+
+    def estimateLoad ( self, sinkPlugs ):
+        """
+        Quick estimate of the load of a group of sinks, its buffer not being
+        placed yet: their input capacitances plus the wire, the minimum tree
+        of n points spread over a w x h box being about 0.7 sqrt(n w h) +
+        (w + h) / 2.
+        """
+        bb = Box()
+        for plug in sinkPlugs: bb.merge( plug.getInstance().getAbutmentBox().getCenter() )
+        w    = DbU.toPhysical( bb.getWidth (), DbU.UnitPowerMicro )
+        h    = DbU.toPhysical( bb.getHeight(), DbU.UnitPowerMicro )
+        wire = 0.7 * math.sqrt( len(sinkPlugs) * w * h ) + (w + h) / 2.0
+        return wire * self.wireCapacitance + sum( self.getPinCapacitance(plug) for plug in sinkPlugs )
+
+    def partition ( self, sinkPlugs, maxSinks ):
+        """Group ``sinkPlugs`` by alike estimated loads (see partitionSinksByLoad())."""
+        return partitionSinksByLoad( sinkPlugs, maxSinks, self.estimateLoad, self.GroupSlack )
 
     def getLoad ( self, sinkPlugs, position=None ):
         if position is None: position = getSinksCenter( sinkPlugs )
@@ -547,7 +620,10 @@ def buildClockTree ( etesian, net, bufferCells, sliceHeight, maxSinks, maxRows=1
             if not rootBuffer or not levels or len(sinks) < 2: break
             levelSinks = len(sinks)
         level  = []
-        groups = partitionSinks( sinks, levelSinks )
+        if levels and isinstance(bufferCells, BufferSizer) and bufferCells.balanceLoads:
+            groups = bufferCells.partition( sinks, levelSinks )
+        else:
+            groups = partitionSinks( sinks, levelSinks )
         if isinstance(bufferCells, BufferSizer):
             positions = [ bufferCells.getPosition( group ) for group in groups ]
             sizes     = bufferCells.sizeLevel( groups, positions )
