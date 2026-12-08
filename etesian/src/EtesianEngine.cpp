@@ -1305,15 +1305,63 @@ namespace Etesian {
   // nets are excluded) cost nothing wherever they are, so the detailed
   // placement would swap them anywhere. They are fixed where the legalization
   // puts them, before the detailed placement.
+  //
+  // With densification.keepThroughDetailed, the global placement leaves the
+  // cells inflated, and place() legalizes and detail places them inflated,
+  // which spreads the whitespace up to the sides of the area. The rebuilt
+  // circuit has the true widths, so the inflation is carried over to it (the
+  // true widths are restored by detailedPlace()). The cells added since
+  // placeGlobal() keep their true width and take their room from the
+  // inflation, which is scaled down so that the total width stays about the
+  // one spread by the global placement. Should the legalization still fail,
+  // it is tried again with half the inflation, then with the true widths.
   void  EtesianEngine::placeLegalize ()
   {
     if (not _circuit) {
       cerr << Error( "EtesianEngine::placeLegalize(): placeGlobal() must be called first." ) << endl;
       return;
     }
+    map<Instance*,int,DBo::CompareById> globalWidths;
+    const vector<int>& oldWidths = _circuit->cellWidth();
+    for ( auto item : _instsToIds ) {
+      if (item.second < oldWidths.size())
+        globalWidths[ item.first ] = oldWidths[ item.second ];
+    }
     cmess1 << "  o  Rebuilding Coloquinte from the global placement." << endl;
     if (not toColoquinte()) return;
     startMeasures();
+
+    const vector<int> trueWidths = _circuit->cellWidth();
+    vector<int>       grows      ( trueWidths.size(), 0 );
+    long long         inflated   = 0;
+    long long         added      = 0;
+    size_t            inflateds  = 0;
+    for ( auto item : _instsToIds ) {
+      auto iwidth = globalWidths.find( item.first );
+      if (iwidth == globalWidths.end()) {
+        added += trueWidths[ item.second ];
+      } else if (iwidth->second > trueWidths[ item.second ]) {
+        grows[ item.second ] = iwidth->second - trueWidths[ item.second ];
+        inflated += grows[ item.second ];
+        ++inflateds;
+      }
+    }
+    double scale   = (inflated > 0) ? std::max( 0.0, 1.0 - (1.25*added) / inflated ) : 0.0;
+    auto   inflate = [&] ( double factor ) {
+      vector<int> widths = trueWidths;
+      for ( size_t icell=0 ; icell < widths.size() ; ++icell )
+        widths[ icell ] += (int)( factor * grows[ icell ] );
+      _circuit->setCellWidth( widths );
+      ostringstream ratio;
+      ratio << fixed << setprecision(2) << "x " << factor;
+      cmess1 << ::Dots::asString( "     - Inflation kept from the global placement", ratio.str() ) << endl;
+    };
+    if (scale <= 0.0) inflateds = 0;
+    if (inflateds) {
+      cmess1 << ::Dots::asUInt( "     - Cells inflated by the global placement", inflateds ) << endl;
+      _circuit->backupWidthsForDensification();
+      inflate( scale );
+    }
 
     vector<bool> connecteds ( _circuit->nbCells(), false );
     for ( int inet=0 ; inet < _circuit->nbNets() ; ++inet ) {
@@ -1331,7 +1379,26 @@ namespace Etesian {
     }
     if (unconnecteds) {
       cmess1 << "  o  Legalization (effort " << getPlaceEffort() << ")" << endl;
-      _circuit->legalize( coloquinte::ColoquinteParameters( getPlaceEffort() ));
+      // Should the legalization fail, it is tried again with half the
+      // inflation, then with the true widths.
+      for ( size_t attempt=0 ; true ; ++attempt ) {
+        try {
+          _circuit->legalize( coloquinte::ColoquinteParameters( getPlaceEffort() ));
+          break;
+        } catch ( std::exception& e ) {
+          if (not inflateds) throw;
+          cerr << Warning( "EtesianEngine::placeLegalize(): Legalization of the inflated cells failed (%s)."
+                         , e.what() ) << endl;
+          if (attempt == 0) {
+            scale /= 2.0;
+            inflate( scale );
+          } else {
+            cmess1 << "     - Using the true widths." << endl;
+            _circuit->restoreTrueWidths();
+            inflateds = 0;
+          }
+        }
+      }
       _circuit->setCellIsFixed      ( isFixed );
       _circuit->setCellIsObstruction( isObstruction );
       cmess1 << ::Dots::asUInt( "     - Unconnected cells fixed", unconnecteds ) << endl;
