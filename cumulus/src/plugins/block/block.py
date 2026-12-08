@@ -640,7 +640,8 @@ class Block ( object ):
                                            , buffers
                                            , self.conf.sliceHeight
                                            , maxSinks
-                                           , legalized=not beforeLegalization )
+                                           , legalized=not beforeLegalization
+                                           , rootBuffer=options.get('rootBuffer', False) )
             dots( 82
                 , '     - "{}", {} sinks'.format( netName, sinksCount )
                 , ' {} buffers, {} levels'.format( sum( len(level) for level in levels ), len(levels) ))

@@ -499,7 +499,8 @@ class BufferSizer ( object ):
         return self.buffers[-1][0]
 
 
-def buildClockTree ( etesian, net, bufferCells, sliceHeight, maxSinks, maxRows=10, legalized=True ):
+def buildClockTree ( etesian, net, bufferCells, sliceHeight, maxSinks, maxRows=10, legalized=True
+                   , rootBuffer=False ):
     """
     Build, after placement, a buffer tree on ``net``. The tree is built
     bottom-up: the sinks of ``net`` are partitioned in groups (see
@@ -507,6 +508,13 @@ def buildClockTree ( etesian, net, bufferCells, sliceHeight, maxSinks, maxRows=1
     then the inputs of those buffers, which are now the sinks of ``net``,
     are partitioned in turn, until ``net`` itself has no more sinks than
     allowed at that level.
+
+    With ``rootBuffer``, if ``net`` is still left with more than one buffer
+    of the tree to drive, one more buffer is inserted to drive them all, so
+    ``net`` (usually driven by the clock pin, outside of the control of the
+    sizer) has a single sink. On large blocks, the top buffers are far apart
+    and far from the pin, and the delays of that net, which grow with the
+    square of its length, would be the largest part of the skew.
 
     ``bufferCells`` and ``maxSinks`` are either one value, or a list giving
     the value of each level, starting from the one closest to the original
@@ -535,7 +543,9 @@ def buildClockTree ( etesian, net, bufferCells, sliceHeight, maxSinks, maxRows=1
     while True:
         sinks      = getSinks( net )
         levelSinks = atLevel( maxSinks, len(levels) )
-        if len(sinks) <= levelSinks: break
+        if len(sinks) <= levelSinks:
+            if not rootBuffer or not levels or len(sinks) < 2: break
+            levelSinks = len(sinks)
         level  = []
         groups = partitionSinks( sinks, levelSinks )
         if isinstance(bufferCells, BufferSizer):

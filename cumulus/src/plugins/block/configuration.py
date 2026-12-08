@@ -1794,7 +1794,8 @@ class BlockConf ( GaugeConf ):
         if net and net.isClock():
             self.useClockTree = True
 
-    def usePostPlacementCts ( self, netName, buffers=None, maxSinks=None, beforeLegalization=False ):
+    def usePostPlacementCts ( self, netName, buffers=None, maxSinks=None, beforeLegalization=False
+                            , rootBuffer=False ):
         """
         Request a clock tree on ``netName`` built *after* the placement (see
         plugins.block.cts.buildClockTree()), instead of an H-Tree built before
@@ -1808,6 +1809,8 @@ class BlockConf ( GaugeConf ):
         Liberty data. ``maxSinks`` is the maximum number of sinks of each net
         of the tree, as a single value or a list, in the same way. They
         default to the H-Tree ones (``spares.buffer`` and ``spares.maxSinks``).
+        With ``rootBuffer``, the clock pin drives a single buffer of the tree
+        (see plugins.block.cts.buildClockTree()), recommended on large blocks.
         """
         for item in self.hTreeDatas:
             if item[0] == netName:
@@ -1820,7 +1823,8 @@ class BlockConf ( GaugeConf ):
         self.ctsNets.append( netName )
         self.ctsOptions[ netName ] = { 'buffers'           : buffers
                                      , 'maxSinks'          : maxSinks
-                                     , 'beforeLegalization': beforeLegalization }
+                                     , 'beforeLegalization': beforeLegalization
+                                     , 'rootBuffer'        : rootBuffer }
         trace( 550,'\tBlockConf.usePostPlacementCts() on "{}"\n'.format( netName ))
 
     def addTrackAvoid ( self, trackAvoid ):
