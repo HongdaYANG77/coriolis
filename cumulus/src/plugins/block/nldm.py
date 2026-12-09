@@ -79,6 +79,13 @@ class NldmLibrary ( object ):
     TimeUnits = { 'fs': 1e-6, 'ps': 1e-3, 'ns': 1.0, 'us': 1e3 }
     CapUnits  = { 'ff': 1e-3, 'pf': 1.0, 'nf': 1e3 }
 
+    def _unit ( self, units, name, attribute ):
+        """Scale of the unit ``name`` of the Liberty ``attribute``, raise ValueError if unknown."""
+        scale = units.get( name.lower() )
+        if scale is None:
+            raise ValueError( 'NldmLibrary(): Unknown {} "{}" in "{}".'.format( attribute, name, self.path ))
+        return scale
+
     def __init__ ( self, path ):
         self.path  = path
         with open( path ) as fd:
@@ -87,9 +94,14 @@ class NldmLibrary ( object ):
         self.timeScale = 1.0
         self.capScale  = 1.0
         unit = re.search( r'time_unit\s*:\s*"?([\d.]+)\s*(\w+)"?', self.text )
-        if unit: self.timeScale = float(unit.group(1)) * self.TimeUnits[ unit.group(2).lower() ]
-        unit = re.search( r'capacitive_load_unit\s*\(\s*([\d.]+)\s*,\s*(\w+)\s*\)', self.text )
-        if unit: self.capScale = float(unit.group(1)) * self.CapUnits[ unit.group(2).lower() ]
+        if unit: self.timeScale = float(unit.group(1)) * self._unit( self.TimeUnits, unit.group(2), 'time_unit' )
+        # The unit may be quoted, and the line continued: (1.0, \ "pf").
+        unit = re.search( r'capacitive_load_unit\s*\(\s*([\d.eE+-]+)\s*,\s*(?:\\\s*)?"?\s*(\w+)\s*"?\s*\)'
+                        , self.text )
+        if unit:
+            self.capScale = float(unit.group(1)) * self._unit( self.CapUnits, unit.group(2), 'capacitive_load_unit' )
+        elif re.search( r'\bcapacitive_load_unit\b', self.text ):
+            raise ValueError( 'NldmLibrary(): Unable to read the capacitive_load_unit of "{}".'.format( path ))
         # Template name -> (loadFirst, index1, index2).
         self.templates = {}
         for name, body in self._subgroups( self.text, 'lu_table_template' ):

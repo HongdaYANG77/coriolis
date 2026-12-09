@@ -120,6 +120,29 @@ class NldmTest ( unittest.TestCase ):
         with self.assertRaises( ValueError ):
             self.library.getCell( 'bad' )
 
+    def loadVariant ( self, unitLine ):
+        """Load the test library with another capacitive_load_unit line."""
+        fd, path = tempfile.mkstemp( suffix='.lib' )
+        with os.fdopen( fd, 'w' ) as stream:
+            stream.write( Liberty.replace( 'capacitive_load_unit (1,ff);', unitLine ))
+        try:
+            return NldmLibrary( path )
+        finally:
+            os.remove( path )
+
+    def testQuotedUnits ( self ):
+        """The unit may be quoted, and the line continued (as in the gf180mcu IO libraries)."""
+        for unitLine in ( 'capacitive_load_unit (1,"ff");', 'capacitive_load_unit(1.000000, \\\n  "ff");' ):
+            library = self.loadVariant( unitLine )
+            self.assertAlmostEqual( library.capScale, 1e-3 )
+            self.assertAlmostEqual( library.getCell( 'buf' ).pins['A'], 0.01 )
+
+    def testUnknownUnit ( self ):
+        """A unit that cannot be read must not be silently taken as pF."""
+        for unitLine in ( 'capacitive_load_unit (1,af);', 'capacitive_load_unit (one,ff);' ):
+            with self.assertRaises( ValueError ):
+                self.loadVariant( unitLine )
+
 
 class FakeInstance ( object ):
 
@@ -184,7 +207,7 @@ class PartitionByLoadTest ( unittest.TestCase ):
     def check ( self, plugs, maxSinks, slack ):
         groups    = cts.partitionSinksByLoad( plugs, maxSinks, spanLoad, slack )
         minGroups = (len(plugs) + maxSinks - 1) // maxSinks
-        self.assertEqual( len(groups), min( len(plugs), max( minGroups, -(-minGroups*(10+int(10*slack))//10) )))
+        self.assertEqual( len(groups), max( minGroups, min( len(plugs) - 1, -(-minGroups*(10+int(10*slack))//10) )))
         self.assertTrue( all( 0 < len(group) <= maxSinks for group in groups ))
         ids = sorted( plug.getId() for group in groups for plug in group )
         self.assertEqual( ids, sorted( plug.getId() for plug in plugs ))
@@ -199,6 +222,15 @@ class PartitionByLoadTest ( unittest.TestCase ):
             plugs = [ FakePlug( (7*i) % 50, (13*i) % 40 ) for i in range(count) ]
             self.check( plugs, maxSinks, 0.0 )
             self.check( plugs, maxSinks, 0.2 )
+
+    def testConverges ( self ):
+        """Always fewer groups than plugs, so that each level of a tree merges some of them."""
+        for count in range( 3, 13 ):
+            for maxSinks in ( 2, 3, 4 ):
+                if count <= maxSinks: continue
+                plugs = [ FakePlug( 100*i, 0 ) for i in range(count) ]
+                for slack in ( 0.2, 1.0 ):
+                    self.assertLess( len( self.check( plugs, maxSinks, slack )), count )
 
     def testBalance ( self ):
         """A dense cluster and a few spread sinks: the heaviest group gets lighter than by numbers."""
@@ -242,6 +274,9 @@ class MoveTowardsTest ( unittest.TestCase ):
         # Closer than the limit: the target itself.
         moved = cts.moveTowards( p(0,0), p(3,4), DbU.fromLambda(35) )
         self.assertEqual( (moved.getX(), moved.getY()), (DbU.fromLambda(3), DbU.fromLambda(4)) )
+        # No limit: the target itself.
+        moved = cts.moveTowards( p(0,0), p(300,400), None )
+        self.assertEqual( (moved.getX(), moved.getY()), (DbU.fromLambda(300), DbU.fromLambda(400)) )
 
 
 class TreeLengthTest ( unittest.TestCase ):

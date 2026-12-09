@@ -173,6 +173,9 @@ def insertBuffer ( etesian, net, sinkPlugs, bufferCell, name, sliceHeight, maxRo
     if cell.getNet( outputName ):
         raise ErrorMessage( 1, 'cts.insertBuffer(): A net named "{}" already exists in "{}".' \
                                .format( outputName, cell.getName() ))
+    if cell.getInstance( name ):
+        raise ErrorMessage( 1, 'cts.insertBuffer(): An instance named "{}" already exists in "{}".' \
+                               .format( name, cell.getName() ))
     bufferInput, bufferOutput = getBufferIos( bufferCell )
 
     with UpdateSession():
@@ -264,15 +267,17 @@ def partitionSinksByLoad ( sinkPlugs, maxSinks, getLoad, slack=0.2 ):
     dense area, so its buffer slower.
 
     ``(1 + slack)`` times the minimum number of groups are made, to leave
-    room to move the cuts, and each bisection cuts where the loads per group
-    of both sides, as estimated by ``getLoad(plugs)``, are the closest.
+    room to move the cuts, but always fewer groups than plugs, so that some
+    of them are merged and the tree converges. Each bisection cuts where the
+    loads per group of both sides, as estimated by ``getLoad(plugs)``, are
+    the closest.
 
     Return a list of lists of plugs.
     """
     minGroups = (len(sinkPlugs) + maxSinks - 1) // maxSinks
     if minGroups <= 1:
         return [ sinkPlugs ]
-    groupCount = min( len(sinkPlugs), max( minGroups, int( math.ceil( minGroups * (1.0 + slack) ))))
+    groupCount = max( minGroups, min( len(sinkPlugs) - 1, int( math.ceil( minGroups * (1.0 + slack) ))))
     centers    = {}
     for plug in sinkPlugs:
         centers[ plug.getId() ] = plug.getInstance().getAbutmentBox().getCenter()
@@ -328,12 +333,12 @@ def moveTowards ( position, target, maxDistance ):
     """
     Return the point at a Manhattan distance of at most ``maxDistance`` from
     ``position``, on the straight line going to ``target`` (``target``
-    itself if it is closer than that).
+    itself if it is closer than that, or if ``maxDistance`` is None).
     """
     dx       = target.getX() - position.getX()
     dy       = target.getY() - position.getY()
     distance = abs(dx) + abs(dy)
-    if distance <= maxDistance:
+    if maxDistance is None or distance <= maxDistance:
         return Point( target.getX(), target.getY() )
     ratio = maxDistance / distance
     return Point( position.getX() + int(dx * ratio), position.getY() + int(dy * ratio) )
@@ -410,7 +415,10 @@ class BufferSizer ( object ):
     level (see limitLengths()). The sinks too far apart to be grouped are so
     brought closer level after level by repeaters of a bounded wire,
     instead of being driven through one long wire. All the sinks keep the
-    same number of buffers above them.
+    same number of buffers above them. The moves are judged on the wanted
+    positions: on a legalized placement, where the buffers go to the
+    nearest free space, a ``maxLength`` shorter than the distance to that
+    space may bring them no closer (the tree is then stopped at MaxLevels).
 
     An instance can be given as the ``bufferCells`` of buildClockTree().
     """
@@ -582,10 +590,13 @@ class BufferSizer ( object ):
         """
         ``maxLength`` in microns. If it is ``'auto'``, the longest wire the
         strongest buffer drives within ``maxSlew`` when it has a single sink,
-        the input of another strongest buffer.
+        the input of another strongest buffer (no limit, ``math.inf``, if the
+        wires have no capacitance).
         """
         if self.maxLength != 'auto':
             return self.maxLength
+        if self.wireCapacitance <= 0.0:
+            return math.inf
         cell, timing = self.buffers[-1]
         pinCap = timing.pins.get( str(getBufferIos( cell )[0].getName()), 0.0 )
         return max( 0.0, self.getMaxLoad() - pinCap ) / self.wireCapacitance
@@ -607,7 +618,8 @@ class BufferSizer ( object ):
         whether any of them moved.
         """
         if self.maxLength is None: return positions, False
-        maxDistance = DbU.fromPhysical( self.getMaxLength(), DbU.UnitPowerMicro )
+        maxLength   = self.getMaxLength()
+        maxDistance = None if math.isinf(maxLength) else DbU.fromPhysical( maxLength, DbU.UnitPowerMicro )
         moved       = False
         positions   = list( positions )
         for index, group in enumerate( groups ):
@@ -753,6 +765,10 @@ def buildClockTree ( etesian, net, bufferCells, sliceHeight, maxSinks, maxRows=1
         if levels and sizer and sizer.balanceLoads:
             groups = sizer.partition( sinks, levelSinks )
         else:
+            groups = partitionSinks( sinks, levelSinks )
+        if len(groups) >= len(sinks) > 1:
+            # A grouping that merges no sink would never end, the count
+            # balanced one always merges some.
             groups = partitionSinks( sinks, levelSinks )
         if sizer:
             # The root buffer, if any, is a single group. Otherwise, the heavy

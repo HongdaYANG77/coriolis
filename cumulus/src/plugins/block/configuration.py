@@ -1823,8 +1823,8 @@ class BlockConf ( GaugeConf ):
         self.ctsNets.append( netName )
         self.ctsOptions[ netName ] = { 'buffers'           : buffers
                                      , 'maxSinks'          : maxSinks
-                                     , 'beforeLegalization': beforeLegalization
-                                     , 'rootBuffer'        : rootBuffer }
+                                     , 'beforeLegalization': bool(beforeLegalization)
+                                     , 'rootBuffer'        : bool(rootBuffer) }
         trace( 550,'\tBlockConf.usePostPlacementCts() on "{}"\n'.format( netName ))
 
     def addTrackAvoid ( self, trackAvoid ):
