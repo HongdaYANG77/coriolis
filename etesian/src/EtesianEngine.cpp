@@ -725,7 +725,7 @@ namespace Etesian {
   }  // anonymous namespace
 
 
-  size_t  EtesianEngine::toColoquinte ( bool expandCells )
+  size_t  EtesianEngine::toColoquinte ( bool rebuild )
   {
     clearColoquinte();
     AllianceFramework* af          = AllianceFramework::get();
@@ -790,7 +790,9 @@ namespace Etesian {
             totalLength -= (instanceAb.getHeight() / sliceHeight) * instanceAb.getWidth();
           }
         }
-        if (instance->getPlacementStatus() == Instance::PlacementStatus::PLACED) {
+        // When rebuilding from the global placement (see placeLegalize()),
+        // all the cells are placed: not worth reporting.
+        if ((instance->getPlacementStatus() == Instance::PlacementStatus::PLACED) and not rebuild) {
           cerr << "PLACED " << instance << endl;
         }
       }
@@ -816,7 +818,9 @@ namespace Etesian {
         totalLength -= length;
       } else {
         usedLength += length;
-        if (instance->getPlacementStatus() == Instance::PlacementStatus::PLACED) {
+        // When rebuilding from the global placement (see placeLegalize()),
+        // all the cells are placed: not worth reporting.
+        if ((instance->getPlacementStatus() == Instance::PlacementStatus::PLACED) and not rebuild) {
           cerr << "PLACED " << instance << endl;
         }
       }
@@ -1094,9 +1098,10 @@ namespace Etesian {
 
     string densificationMode = normalizeDensificationMode( getConfiguration()->getDensificationMode() );
 
-    // With expandCells unset (see placeLegalize()), the PrePlace expansion of
-    // the global placement is carried over instead of being computed again.
-    if ((densificationMode == "preplace") and expandCells) {
+    // When rebuilding from the global placement (see placeLegalize()), the
+    // PrePlace expansion of the global placement is carried over instead of
+    // being computed again.
+    if ((densificationMode == "preplace") and not rebuild) {
       // Apply changes to match target density variation; we add a small margin to be safer
       float rowSideMarginInCellHeight = 0.3;
       float maxExpansionInRowWidth    = 1.0 / 8.0;
@@ -1281,6 +1286,7 @@ namespace Etesian {
 
   void  EtesianEngine::place ()
   {
+    _globalPlaceTime = 0.0;
     if (_placeBegin()) _placeEnd();
   }
 
@@ -1288,14 +1294,19 @@ namespace Etesian {
   // First half of place(): the global placement only. The (overlapping)
   // positions it gives are copied into the instances, so the netlist can be
   // modified (cells added and moved) before calling placeLegalize().
-  void  EtesianEngine::placeGlobal ()
+  // Return false if nothing has been placed (the cell is already placed,
+  // or has nothing to place), in which case placeLegalize() must not be
+  // called.
+  bool  EtesianEngine::placeGlobal ()
   {
-    if (not _placeBegin()) return;
+    _globalPlaceTime = 0.0;
+    if (not _placeBegin()) return false;
     _updatePlacement( _placementUB, NoFlags );
   // The netlist is modified between placeGlobal() and placeLegalize(),
   // which is not part of the placement time.
     stopMeasures();
     _globalPlaceTime = getTimer().getCombTime();
+    return true;
   }
 
 
@@ -1323,11 +1334,15 @@ namespace Etesian {
   // expanded again, which would fill the rows up to the same density with the
   // added cells on top, leaving them almost no room, and the expansion of the
   // global placement is carried over, scaled down to make room for them.
-  void  EtesianEngine::placeLegalize ()
+  //
+  // Return false if nothing has been placed (placeGlobal() was not called or
+  // failed, or the rebuilt circuit has nothing to place).
+  bool  EtesianEngine::placeLegalize ()
   {
     if (not _circuit) {
       cerr << Error( "EtesianEngine::placeLegalize(): placeGlobal() must be called first." ) << endl;
-      return;
+      _globalPlaceTime = 0.0;
+      return false;
     }
     map<Instance*,int,DBo::CompareById> globalWidths;
     const vector<int>& oldWidths = _circuit->cellWidth();
@@ -1336,7 +1351,10 @@ namespace Etesian {
         globalWidths[ item.first ] = oldWidths[ item.second ];
     }
     cmess1 << "  o  Rebuilding Coloquinte from the global placement." << endl;
-    if (not toColoquinte( false )) return;
+    if (not toColoquinte( true )) {
+      _globalPlaceTime = 0.0;
+      return false;
+    }
     startMeasures();
 
     const vector<int> trueWidths = _circuit->cellWidth();
@@ -1385,10 +1403,12 @@ namespace Etesian {
       isObstruction[icell] = true;
       ++unconnecteds;
     }
-    if (unconnecteds) {
+    // The legalization is done here, before the detailed placement, when
+    // there are cells to fix afterwards, or a kept inflation to fall back
+    // from: should it fail, it is tried again with half the inflation, then
+    // with the true widths.
+    if (unconnecteds or inflateds) {
       cmess1 << "  o  Legalization (effort " << getPlaceEffort() << ")" << endl;
-      // Should the legalization fail, it is tried again with half the
-      // inflation, then with the true widths.
       for ( size_t attempt=0 ; true ; ++attempt ) {
         try {
           _circuit->legalize( coloquinte::ColoquinteParameters( getPlaceEffort() ));
@@ -1407,11 +1427,14 @@ namespace Etesian {
           }
         }
       }
-      _circuit->setCellIsFixed      ( isFixed );
-      _circuit->setCellIsObstruction( isObstruction );
-      cmess1 << ::Dots::asUInt( "     - Unconnected cells fixed", unconnecteds ) << endl;
+      if (unconnecteds) {
+        _circuit->setCellIsFixed      ( isFixed );
+        _circuit->setCellIsObstruction( isObstruction );
+        cmess1 << ::Dots::asUInt( "     - Unconnected cells fixed", unconnecteds ) << endl;
+      }
     }
     _placeEnd();
+    return true;
   }
 
 

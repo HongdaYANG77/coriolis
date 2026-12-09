@@ -137,12 +137,12 @@ namespace Etesian {
       inline  Point                   toBlock                   ( const Point& ) const;
       inline  Transformation          toBlock                   ( const Transformation& ) const;
               void                    setPlaceArea              ( const Box& );
-              size_t                  toColoquinte              ( bool expandCells=true );
+              size_t                  toColoquinte              ( bool rebuild=false );
               void                    globalPlace               ();
               void                    detailedPlace             ();
               void                    place                     ();
-              void                    placeGlobal               ();
-              void                    placeLegalize             ();
+              bool                    placeGlobal               ();
+              bool                    placeLegalize             ();
               uint32_t                doHFNS                    ();
       inline  void                    useFeed                   ( Cell* );
               size_t                  findYSpin                 ();

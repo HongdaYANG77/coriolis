@@ -857,9 +857,12 @@ class Block ( object ):
             self.etesian.doHFNS()
             Breakpoint.stop( 100, 'HFNS (Etesian) done.' )
         if any( options['beforeLegalization'] for options in self.conf.ctsOptions.values() ):
-            self.etesian.placeGlobal()
+            if not self.etesian.placeGlobal():
+                raise ErrorMessage( 1, [ 'Block.place(): The global placement placed nothing (cell already placed?),'
+                                       , 'so the clock trees before legalization (usePostPlacementCts()) cannot be built.' ] )
             self.addCtsTrees( beforeLegalization=True )
-            self.etesian.placeLegalize()
+            if not self.etesian.placeLegalize():
+                raise ErrorMessage( 1, 'Block.place(): The legalization after the clock trees placed nothing.' )
         else:
             self.etesian.place()
         Breakpoint.stop( 100, 'Placement done.' )

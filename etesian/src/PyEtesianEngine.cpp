@@ -229,36 +229,40 @@ extern "C" {
   static PyObject* PyEtesianEngine_placeGlobal ( PyEtesianEngine* self )
   {
     cdebug_log(34,0) << "PyEtesianEngine_placeGlobal()" << endl;
+    bool done = false;
     HTRY
     METHOD_HEAD("EtesianEngine.placeGlobal()")
     if (etesian->getViewer()) {
-      if (ExceptionWidget::catchAllWrapper( std::bind(&EtesianEngine::placeGlobal,etesian) )) {
+      if (ExceptionWidget::catchAllWrapper( [&]() { done = etesian->placeGlobal(); } )) {
         PyErr_SetString( HurricaneError, "EtesianEngine::placeGlobal() has thrown an exception (C++)." );
         return NULL;
       }
     } else {
-      etesian->placeGlobal();
+      done = etesian->placeGlobal();
     }
     HCATCH
-    Py_RETURN_NONE;
+    if (done) Py_RETURN_TRUE;
+    Py_RETURN_FALSE;
   }
 
 
   static PyObject* PyEtesianEngine_placeLegalize ( PyEtesianEngine* self )
   {
     cdebug_log(34,0) << "PyEtesianEngine_placeLegalize()" << endl;
+    bool done = false;
     HTRY
     METHOD_HEAD("EtesianEngine.placeLegalize()")
     if (etesian->getViewer()) {
-      if (ExceptionWidget::catchAllWrapper( std::bind(&EtesianEngine::placeLegalize,etesian) )) {
+      if (ExceptionWidget::catchAllWrapper( [&]() { done = etesian->placeLegalize(); } )) {
         PyErr_SetString( HurricaneError, "EtesianEngine::placeLegalize() has thrown an exception (C++)." );
         return NULL;
       }
     } else {
-      etesian->placeLegalize();
+      done = etesian->placeLegalize();
     }
     HCATCH
-    Py_RETURN_NONE;
+    if (done) Py_RETURN_TRUE;
+    Py_RETURN_FALSE;
   }
 
 
@@ -524,9 +528,9 @@ extern "C" {
     , { "place"             , (PyCFunction)PyEtesianEngine_place             , METH_NOARGS
                             , "Run the placer (Etesian)." }
     , { "placeGlobal"       , (PyCFunction)PyEtesianEngine_placeGlobal       , METH_NOARGS
-                            , "Run the global placement only (first half of place())." }
+                            , "Run the global placement only (first half of place()), return False if nothing was placed." }
     , { "placeLegalize"     , (PyCFunction)PyEtesianEngine_placeLegalize     , METH_NOARGS
-                            , "Legalize and detail place, after placeGlobal() (second half of place())." }
+                            , "Legalize and detail place, after placeGlobal() (second half of place()), return False if nothing was placed." }
     , { "flattenPower"      , (PyCFunction)PyEtesianEngine_flattenPower      , METH_NOARGS
                             , "Build abstract interface in top cell for supply & blockages." }
     , { "doHFNS"            , (PyCFunction)PyEtesianEngine_doHFNS            , METH_NOARGS
