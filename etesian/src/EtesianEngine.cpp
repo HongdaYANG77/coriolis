@@ -725,7 +725,7 @@ namespace Etesian {
   }  // anonymous namespace
 
 
-  size_t  EtesianEngine::toColoquinte ()
+  size_t  EtesianEngine::toColoquinte ( bool expandCells )
   {
     clearColoquinte();
     AllianceFramework* af          = AllianceFramework::get();
@@ -1094,7 +1094,9 @@ namespace Etesian {
 
     string densificationMode = normalizeDensificationMode( getConfiguration()->getDensificationMode() );
 
-    if (densificationMode == "preplace") {
+    // With expandCells unset (see placeLegalize()), the PrePlace expansion of
+    // the global placement is carried over instead of being computed again.
+    if ((densificationMode == "preplace") and expandCells) {
       // Apply changes to match target density variation; we add a small margin to be safer
       float rowSideMarginInCellHeight = 0.3;
       float maxExpansionInRowWidth    = 1.0 / 8.0;
@@ -1315,6 +1317,12 @@ namespace Etesian {
   // inflation, which is scaled down so that the total width stays about the
   // one spread by the global placement. Should the legalization still fail,
   // it is tried again with half the inflation, then with the true widths.
+  //
+  // The PrePlace densification (Circuit::expandCellsToDensity(), done in
+  // toColoquinte()) is handled the same way: the rebuilt circuit is not
+  // expanded again, which would fill the rows up to the same density with the
+  // added cells on top, leaving them almost no room, and the expansion of the
+  // global placement is carried over, scaled down to make room for them.
   void  EtesianEngine::placeLegalize ()
   {
     if (not _circuit) {
@@ -1328,7 +1336,7 @@ namespace Etesian {
         globalWidths[ item.first ] = oldWidths[ item.second ];
     }
     cmess1 << "  o  Rebuilding Coloquinte from the global placement." << endl;
-    if (not toColoquinte()) return;
+    if (not toColoquinte( false )) return;
     startMeasures();
 
     const vector<int> trueWidths = _circuit->cellWidth();

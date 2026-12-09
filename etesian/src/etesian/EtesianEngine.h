@@ -137,7 +137,7 @@ namespace Etesian {
       inline  Point                   toBlock                   ( const Point& ) const;
       inline  Transformation          toBlock                   ( const Transformation& ) const;
               void                    setPlaceArea              ( const Box& );
-              size_t                  toColoquinte              ();
+              size_t                  toColoquinte              ( bool expandCells=true );
               void                    globalPlace               ();
               void                    detailedPlace             ();
               void                    place                     ();
