@@ -299,6 +299,46 @@ def partitionSinksByLoad ( sinkPlugs, maxSinks, getLoad, slack=0.2 ):
     return bisect( list(sinkPlugs), groupCount )
 
 
+def splitHeavyGroups ( groups, getLoad, maxLoad ):
+    """
+    Bisect (see partitionSinks()) each group of ``groups`` whose load, as
+    estimated by ``getLoad(plugs)``, exceeds ``maxLoad``, until all the
+    parts fit or are left with a single plug. A group spread over a large
+    area (a sparse region, or a few far apart buffers at the top of the
+    tree) is so given more than one buffer, instead of a buffer that drives
+    it too slowly or with a too slow transition.
+
+    Return the new list of groups.
+    """
+    result = []
+
+    def split ( group ):
+        if len(group) < 2 or getLoad(group) <= maxLoad:
+            result.append( group )
+            return
+        for half in partitionSinks( group, (len(group) + 1) // 2 ):
+            split( half )
+
+    for group in groups:
+        split( group )
+    return result
+
+
+def moveTowards ( position, target, maxDistance ):
+    """
+    Return the point at a Manhattan distance of at most ``maxDistance`` from
+    ``position``, on the straight line going to ``target`` (``target``
+    itself if it is closer than that).
+    """
+    dx       = target.getX() - position.getX()
+    dy       = target.getY() - position.getY()
+    distance = abs(dx) + abs(dy)
+    if distance <= maxDistance:
+        return Point( target.getX(), target.getY() )
+    ratio = maxDistance / distance
+    return Point( position.getX() + int(dx * ratio), position.getY() + int(dy * ratio) )
+
+
 def getTreeLength ( points ):
     """Length of the Manhattan minimum spanning tree of ``points`` (Prim)."""
     if len(points) < 2: return 0
@@ -357,6 +397,21 @@ class BufferSizer ( object ):
     mostly their wire, and the sizer cannot match them. ``GroupSlack`` is
     the ratio of extra groups made, to leave room to the grouping.
 
+    With ``limitLoads``, a group whose estimated load exceeds what the
+    strongest buffer drives within ``maxSlew`` (see getMaxLoad()) is split
+    until it fits (see limitGroups()). It matters with libraries whose
+    strongest buffer is weak: there, a group spread over a large area would
+    otherwise get a buffer far too slow for the others of its level.
+
+    With ``maxLength`` (in microns, or ``'auto'`` for the longest wire the
+    strongest buffer drives within ``maxSlew``, see getMaxLength()), the
+    buffer of a group left with a single sink is not put on that sink, but
+    moved by up to ``maxLength`` towards the center of all the sinks of its
+    level (see limitLengths()). The sinks too far apart to be grouped are so
+    brought closer level after level by repeaters of a bounded wire,
+    instead of being driven through one long wire. All the sinks keep the
+    same number of buffers above them.
+
     An instance can be given as the ``bufferCells`` of buildClockTree().
     """
 
@@ -365,7 +420,7 @@ class BufferSizer ( object ):
     GroupSlack = 0.2
 
     def __init__ ( self, buffers, maxSlew, wireCapacitance, liberty=None, wireResistance=None
-                 , matchLatencies=False, balanceLoads=False ):
+                 , matchLatencies=False, balanceLoads=False, limitLoads=False, maxLength=None ):
         if liberty is None:
             from ...designflow.yosys import Yosys
             liberty = Yosys.getLiberty()
@@ -377,6 +432,9 @@ class BufferSizer ( object ):
         self.wireResistance  = wireResistance
         self.matchLatencies  = matchLatencies
         self.balanceLoads    = balanceLoads
+        self.limitLoads      = limitLoads
+        self.maxLength       = maxLength
+        self.maxLoad         = None
         self.latencies       = {}
         self.missings        = set()
         framework            = AllianceFramework.get()
@@ -503,6 +561,63 @@ class BufferSizer ( object ):
         if load > timing.maxCap.get( str(output), load ): return False
         return self.getSlew( timing, load ) <= maxSlew
 
+    def getMaxLoad ( self ):
+        """
+        The largest load (pF) the strongest buffer (the last one, see the
+        constructor) drives within its max_capacitance and ``maxSlew``.
+        """
+        if self.maxLoad is None:
+            cell, timing = self.buffers[-1]
+            low, high = 0.0, 1.0
+            while self.fits( cell, timing, high ) and high < 1000.0:
+                low, high = high, high * 2
+            for _ in range( 40 ):
+                middle = (low + high) / 2
+                if self.fits( cell, timing, middle ): low  = middle
+                else:                                 high = middle
+            self.maxLoad = low
+        return self.maxLoad
+
+    def getMaxLength ( self ):
+        """
+        ``maxLength`` in microns. If it is ``'auto'``, the longest wire the
+        strongest buffer drives within ``maxSlew`` when it has a single sink,
+        the input of another strongest buffer.
+        """
+        if self.maxLength != 'auto':
+            return self.maxLength
+        cell, timing = self.buffers[-1]
+        pinCap = timing.pins.get( str(getBufferIos( cell )[0].getName()), 0.0 )
+        return max( 0.0, self.getMaxLoad() - pinCap ) / self.wireCapacitance
+
+    def isOverloaded ( self, sinkPlugs ):
+        """With ``limitLoads``, whether a single buffer cannot drive all of ``sinkPlugs``."""
+        return self.limitLoads and len(sinkPlugs) > 1 and self.getLoad( sinkPlugs ) > self.getMaxLoad()
+
+    def limitGroups ( self, groups ):
+        """With ``limitLoads``, split the groups too heavy for the strongest buffer (see splitHeavyGroups())."""
+        if not self.limitLoads: return groups
+        return splitHeavyGroups( groups, self.getLoad, self.getMaxLoad() )
+
+    def limitLengths ( self, groups, positions, center ):
+        """
+        With ``maxLength``, move the buffer of each group having a single
+        sink towards ``center`` (the center of all the sinks of the level),
+        by up to ``maxLength`` (see moveTowards()). Return the positions and
+        whether any of them moved.
+        """
+        if self.maxLength is None: return positions, False
+        maxDistance = DbU.fromPhysical( self.getMaxLength(), DbU.UnitPowerMicro )
+        moved       = False
+        positions   = list( positions )
+        for index, group in enumerate( groups ):
+            if len(group) != 1: continue
+            position = moveTowards( positions[index], center, maxDistance )
+            if (position.getX(), position.getY()) != (positions[index].getX(), positions[index].getY()):
+                positions[index] = position
+                moved            = True
+        return positions, moved
+
     def sizeLevel ( self, groups, positions ):
         """
         Return the buffer cell of each group of sinks of one level, its buffer
@@ -572,6 +687,9 @@ class BufferSizer ( object ):
         return self.buffers[-1][0]
 
 
+MaxLevels = 64
+
+
 def buildClockTree ( etesian, net, bufferCells, sliceHeight, maxSinks, maxRows=10, legalized=True
                    , rootBuffer=False ):
     """
@@ -588,6 +706,12 @@ def buildClockTree ( etesian, net, bufferCells, sliceHeight, maxSinks, maxRows=1
     sizer) has a single sink. On large blocks, the top buffers are far apart
     and far from the pin, and the delays of that net, which grow with the
     square of its length, would be the largest part of the skew.
+
+    With a BufferSizer using ``limitLoads`` or ``maxLength``, the groups too
+    heavy for its strongest buffer are split and the buffers of the single
+    sinks are moved towards the center (see BufferSizer.limitGroups() and
+    BufferSizer.limitLengths()); a level is also added when ``net`` is left
+    with few sinks, but too heavy for a single buffer.
 
     ``bufferCells`` and ``maxSinks`` are either one value, or a list giving
     the value of each level, starting from the one closest to the original
@@ -612,25 +736,43 @@ def buildClockTree ( etesian, net, bufferCells, sliceHeight, maxSinks, maxRows=1
     for value in (maxSinks if isinstance(maxSinks, (list, tuple)) else [maxSinks]):
         if value < 2:
             raise ErrorMessage( 1, 'cts.buildClockTree(): maxSinks must be at least 2 (got {}).'.format( value ))
+    sizer  = bufferCells if isinstance(bufferCells, BufferSizer) else None
     levels = []
     while True:
         sinks      = getSinks( net )
         levelSinks = atLevel( maxSinks, len(levels) )
-        if len(sinks) <= levelSinks:
+        isRoot     = False
+        if len(sinks) <= levelSinks and not (sizer and sizer.isOverloaded( sinks )):
             if not rootBuffer or not levels or len(sinks) < 2: break
             levelSinks = len(sinks)
+            isRoot     = True
+        if len(levels) >= MaxLevels:
+            raise ErrorMessage( 1, 'cts.buildClockTree(): More than {} levels on "{}", giving up.' \
+                                   .format( MaxLevels, net.getName() ))
         level  = []
-        if levels and isinstance(bufferCells, BufferSizer) and bufferCells.balanceLoads:
-            groups = bufferCells.partition( sinks, levelSinks )
+        if levels and sizer and sizer.balanceLoads:
+            groups = sizer.partition( sinks, levelSinks )
         else:
             groups = partitionSinks( sinks, levelSinks )
-        if isinstance(bufferCells, BufferSizer):
-            positions = [ bufferCells.getPosition( group ) for group in groups ]
-            sizes     = bufferCells.sizeLevel( groups, positions )
+        if sizer:
+            # The root buffer, if any, is a single group. Otherwise, the heavy
+            # groups are split and the single sinks moved towards the center,
+            # as long as it makes progress: fewer groups than sinks, or some
+            # buffers closer to the center.
+            positions = None
+            if not isRoot:
+                limiteds        = sizer.limitGroups( groups )
+                limitedPos      = [ sizer.getPosition( group ) for group in limiteds ]
+                limitedPos, moved = sizer.limitLengths( limiteds, limitedPos, getSinksCenter( sinks ))
+                if len(limiteds) < len(sinks) or moved:
+                    groups, positions = limiteds, limitedPos
+            if positions is None:
+                positions = [ sizer.getPosition( group ) for group in groups ]
+            sizes = sizer.sizeLevel( groups, positions )
         for index, group in enumerate( groups ):
             name = 'cts_{}_{}_{}'.format( net.getName(), len(levels), len(level) )
             position = None
-            if isinstance(bufferCells, BufferSizer):
+            if sizer:
                 position   = positions[ index ]
                 bufferCell = sizes    [ index ]
             elif callable(bufferCells):
@@ -646,8 +788,8 @@ def buildClockTree ( etesian, net, bufferCells, sliceHeight, maxSinks, maxRows=1
                                          .format( maxRows ) ] )
             if not legalized:
                 etesian.exclude( str(outputNet.getName()) )
-            if isinstance(bufferCells, BufferSizer):
-                bufferCells.setLatency( instance, group )
+            if sizer:
+                sizer.setLatency( instance, group )
             level.append( instance )
         levels.append( level )
     return levels

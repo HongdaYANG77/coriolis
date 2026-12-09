@@ -211,6 +211,39 @@ class PartitionByLoadTest ( unittest.TestCase ):
                        , max( spanLoad(group) for group in byCount ))
 
 
+class SplitHeavyGroupsTest ( unittest.TestCase ):
+
+    def testLightGroups ( self ):
+        """Groups under the limit are kept as they are."""
+        groups = [ [ FakePlug(i, 0) for i in range(4) ], [ FakePlug(100+i, 0) for i in range(3) ] ]
+        self.assertEqual( cts.splitHeavyGroups( groups, spanLoad, 100 ), groups )
+
+    def testSplit ( self ):
+        """A spread group is split until each part fits, all the plugs are kept once."""
+        plugs  = [ FakePlug(0, 0), FakePlug(1, 0), FakePlug(500, 0), FakePlug(501, 0), FakePlug(1000, 0) ]
+        groups = cts.splitHeavyGroups( [ plugs ], spanLoad, 10 )
+        self.assertTrue( all( spanLoad(group) <= 10 for group in groups ))
+        self.assertEqual( sorted( plug.getId() for group in groups for plug in group )
+                        , sorted( plug.getId() for plug in plugs ))
+        self.assertLess( len(groups), len(plugs) )
+
+    def testSingle ( self ):
+        """A single plug is never split, even over the limit."""
+        plug = FakePlug(0, 0)
+        self.assertEqual( cts.splitHeavyGroups( [ [plug] ], lambda group: 1000, 10 ), [ [plug] ] )
+
+
+class MoveTowardsTest ( unittest.TestCase ):
+
+    def testMove ( self ):
+        p = lambda x, y: Point( DbU.fromLambda(x), DbU.fromLambda(y) )
+        moved = cts.moveTowards( p(0,0), p(30,40), DbU.fromLambda(35) )
+        self.assertEqual( (moved.getX(), moved.getY()), (DbU.fromLambda(15), DbU.fromLambda(20)) )
+        # Closer than the limit: the target itself.
+        moved = cts.moveTowards( p(0,0), p(3,4), DbU.fromLambda(35) )
+        self.assertEqual( (moved.getX(), moved.getY()), (DbU.fromLambda(3), DbU.fromLambda(4)) )
+
+
 class TreeLengthTest ( unittest.TestCase ):
 
     def testLengths ( self ):
